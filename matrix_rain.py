@@ -26,7 +26,7 @@ class Rain:
         root.geometry("900x560")
         root.minsize(360, 240)
         self.canvas = tk.Canvas(root, bg="#020805", highlightthickness=0)
-        self.status = tk.StringVar(value="Нажимайте клавиши   ·   F1 помощь   ·   Esc выход")
+        self.status = tk.StringVar(value="Введите слово   ·   Enter отправить   ·   F1 помощь   ·   Esc выход")
         tk.Label(root, textvariable=self.status,
                  background="#07170e", foreground="#92dfab",
                  anchor="w", padx=12, pady=6).pack(side="bottom", fill="x")
@@ -41,6 +41,7 @@ class Rain:
         self.reset()
         self.presses = 0
         self.columns = []
+        self.words = []
         self.frame = 0
         self.confirming = False
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -53,6 +54,8 @@ class Rain:
         self.direction = 1
         self.paused = False
         self.palette = self.alphabet = 0
+        self.draft = ""
+        self.typed_symbols = ""
 
     def key(self, event):
         if self.confirming:
@@ -63,7 +66,22 @@ class Rain:
             return "break"
         self.presses += 1
         action, caption = self.controls.get(event.keysym, ("echo", "Эхо"))
-        if action == "pause":
+        if action == "echo" and event.char and event.char.isprintable():
+            self.draft += event.char
+            if not event.char.isspace():
+                self.typed_symbols = (self.typed_symbols + event.char)[-32:]
+            caption = "Ввод"
+        elif action == "erase":
+            self.draft = self.draft[:-1]
+        elif action == "burst" and self.draft.strip():
+            word = self.canvas.create_text(
+                self.canvas.winfo_width() / 2, STEP, text=self.draft,
+                width=max(100, self.canvas.winfo_width() - 24),
+                fill=PALETTES[self.palette][0], font=("monospace", 17, "bold"))
+            self.words.append(word)
+            self.draft = ""
+            caption = "Отправлено"
+        elif action == "pause":
             self.paused = not self.paused
             caption = "На паузе" if self.paused else "Дождь включён"
         elif action in ("faster", "slower"):
@@ -75,6 +93,7 @@ class Rain:
             self.palette = (self.palette + 1) % len(PALETTES)
         elif action == "alphabet":
             self.alphabet = (self.alphabet + 1) % len(ALPHABETS)
+            self.typed_symbols = ""
         elif action == "reset":
             self.reset()
         if action in ("reset", "palette"):
@@ -86,13 +105,15 @@ class Rain:
             glyph = event.keysym if len(event.keysym) == 1 else "✦"
         self.root.tk.call("sparks::burst", str(self.canvas), glyph, PALETTES[self.palette][0],
                           20 if action == "burst" else 6)
-        self.status.set(f"{caption}   ·   Нажатий {self.presses}   ·   F1 помощь   ·   Esc выход")
+        preview = f"❯ {self.draft[-40:]}▏" if self.draft else caption
+        self.status.set(f"{preview}   ·   Enter отправить   ·   F1 помощь")
         return "break"
 
     def tick(self):
         width = self.canvas.winfo_width()
         height = self.canvas.winfo_height()
         count = (width + STEP - 1) // STEP
+        symbols = self.typed_symbols or ALPHABETS[self.alphabet]
         while len(self.columns) < count:
             x = len(self.columns) * STEP + STEP // 2
             items = [self.canvas.create_text(x, -STEP, fill=color,
@@ -116,8 +137,15 @@ class Rain:
             for index, item in enumerate(items):
                 self.canvas.coords(item, column * STEP + STEP // 2, head - index * STEP)
                 if self.frame % 5 == 0 or index == 0:
-                    self.canvas.itemconfigure(item, text=random.choice(ALPHABETS[self.alphabet]))
+                    self.canvas.itemconfigure(item, text=random.choice(symbols))
             self.columns[column] = items, head, speed
+        for word in self.words.copy():
+            self.canvas.tag_raise(word)
+            if not self.paused:
+                self.canvas.move(word, 0, 4 * self.tempo)
+            if self.canvas.bbox(word)[1] > height:
+                self.canvas.delete(word)
+                self.words.remove(word)
         self.frame += 1
         self.root.after(40, self.tick)
 
