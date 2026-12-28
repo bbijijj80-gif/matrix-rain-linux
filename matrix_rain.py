@@ -2,6 +2,8 @@
 """Оконная заставка с цифровым дождём для Linux."""
 
 import random
+import sqlite3
+from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox
 
@@ -10,6 +12,11 @@ SYMBOLS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ:+=<>/|"
 COLORS = ("#d5ffe8", "#72ffa0", "#34e97b", "#22c566", "#17974c",
           "#11733b", "#0c572c", "#083e20", "#062e18", "#052212")
 STEP = 19
+BASE = Path(__file__).resolve().parent
+ALPHABETS = (SYMBOLS, "01", "ΑΒΓΔΘΛΞΠΣΦΨΩ", "◇◆○●□△▽")
+PALETTES = (COLORS, tuple("#%02x%02x%02x" % (int(c[3:5], 16), int(c[1:3], 16),
+                 int(c[5:], 16)) for c in COLORS),
+            tuple("#" + c[1:3] + c[5:] + c[3:5] for c in COLORS))
 
 
 class Rain:
@@ -19,16 +26,68 @@ class Rain:
         root.geometry("900x560")
         root.minsize(360, 240)
         self.canvas = tk.Canvas(root, bg="#020805", highlightthickness=0)
-        self.canvas.pack(fill="both", expand=True)
-        tk.Label(root, text="МАТРИЦА     /     Esc — выход с подтверждением",
+        self.status = tk.StringVar(value="Нажимайте клавиши   ·   F1 помощь   ·   Esc выход")
+        tk.Label(root, textvariable=self.status,
                  background="#07170e", foreground="#92dfab",
-                 anchor="w", padx=12, pady=6).pack(fill="x")
+                 anchor="w", padx=12, pady=6).pack(side="bottom", fill="x")
+        self.canvas.pack(fill="both", expand=True)
+        root.tk.call("source", "-encoding", "utf-8", str(BASE / "effects.tcl"))
+        db = sqlite3.connect(":memory:")
+        try:
+            db.executescript((BASE / "controls.sql").read_text(encoding="utf-8"))
+            self.controls = {k: (a, c) for k, a, c in db.execute("SELECT * FROM commands")}
+        finally:
+            db.close()
+        self.reset()
+        self.presses = 0
         self.columns = []
         self.frame = 0
         self.confirming = False
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<Escape>", self.close)
+        root.bind("<KeyPress>", self.key)
         self.tick()
+
+    def reset(self):
+        self.tempo = 1.0
+        self.direction = 1
+        self.paused = False
+        self.palette = self.alphabet = 0
+
+    def key(self, event):
+        if self.confirming:
+            return
+        if event.keysym == "F1":
+            guide = (BASE / "README.md").read_text(encoding="utf-8")
+            messagebox.showinfo("Клавиши", guide.split("## Управление\n")[1].strip(), parent=self.root)
+            return "break"
+        self.presses += 1
+        action, caption = self.controls.get(event.keysym, ("echo", "Эхо"))
+        if action == "pause":
+            self.paused = not self.paused
+            caption = "На паузе" if self.paused else "Дождь включён"
+        elif action in ("faster", "slower"):
+            self.tempo = max(0.25, min(4, self.tempo + (0.25 if action == "faster" else -0.25)))
+            caption = f"Темп ×{self.tempo:g}"
+        elif action in ("backward", "forward"):
+            self.direction = -1 if action == "backward" else 1
+        elif action == "palette":
+            self.palette = (self.palette + 1) % len(PALETTES)
+        elif action == "alphabet":
+            self.alphabet = (self.alphabet + 1) % len(ALPHABETS)
+        elif action == "reset":
+            self.reset()
+        if action in ("reset", "palette"):
+            for items, _, _ in self.columns:
+                for item, color in zip(items, PALETTES[self.palette]):
+                    self.canvas.itemconfigure(item, fill=color)
+        glyph = event.char
+        if not glyph or not glyph.isprintable() or not glyph.strip():
+            glyph = event.keysym if len(event.keysym) == 1 else "✦"
+        self.root.tk.call("sparks::burst", str(self.canvas), glyph, PALETTES[self.palette][0],
+                          20 if action == "burst" else 6)
+        self.status.set(f"{caption}   ·   Нажатий {self.presses}   ·   F1 помощь   ·   Esc выход")
+        return "break"
 
     def tick(self):
         width = self.canvas.winfo_width()
@@ -38,7 +97,7 @@ class Rain:
             x = len(self.columns) * STEP + STEP // 2
             items = [self.canvas.create_text(x, -STEP, fill=color,
                                              font=("monospace", 12, "bold"))
-                     for color in COLORS]
+                     for color in PALETTES[self.palette]]
             self.columns.append((items, random.randrange(-height, height + 1),
                                  random.randint(3, 10)))
         while len(self.columns) > count:
@@ -46,14 +105,18 @@ class Rain:
             for item in items:
                 self.canvas.delete(item)
         for column, (items, head, speed) in enumerate(self.columns):
-            head += speed
+            if self.paused:
+                continue
+            head += speed * self.direction * self.tempo
+            if self.direction < 0 and head < -STEP:
+                head = height + len(items) * STEP
             if head > height + len(items) * STEP:
                 head = -random.randrange(max(STEP, height // 2))
                 speed = random.randint(3, 10)
             for index, item in enumerate(items):
                 self.canvas.coords(item, column * STEP + STEP // 2, head - index * STEP)
                 if self.frame % 5 == 0 or index == 0:
-                    self.canvas.itemconfigure(item, text=random.choice(SYMBOLS))
+                    self.canvas.itemconfigure(item, text=random.choice(ALPHABETS[self.alphabet]))
             self.columns[column] = items, head, speed
         self.frame += 1
         self.root.after(40, self.tick)
