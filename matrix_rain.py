@@ -2,7 +2,11 @@
 """Оконная заставка с цифровым дождём для Linux."""
 
 import random
+import ctypes
+import math
 import sqlite3
+import sys
+import webbrowser
 from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox
@@ -17,6 +21,20 @@ ALPHABETS = (SYMBOLS, "01", "ΑΒΓΔΘΛΞΠΣΦΨΩ", "◇◆○●□△▽")
 PALETTES = (COLORS, tuple("#%02x%02x%02x" % (int(c[3:5], 16), int(c[1:3], 16),
                  int(c[5:], 16)) for c in COLORS),
             tuple("#" + c[1:3] + c[5:] + c[3:5] for c in COLORS))
+
+
+def wave_offset(frame, column):
+    return 17 * math.sin(frame * 0.09 + column * 0.36)
+
+
+if sys.platform == "win32":
+    try:
+        native_wave = ctypes.CDLL(str(BASE / "wave.dll")).wave_offset
+        native_wave.argtypes = (ctypes.c_int, ctypes.c_int)
+        native_wave.restype = ctypes.c_double
+        wave_offset = native_wave
+    except OSError:
+        pass
 
 
 class Rain:
@@ -56,6 +74,7 @@ class Rain:
         self.palette = self.alphabet = 0
         self.draft = ""
         self.typed_symbols = ""
+        self.wave = self.mirror = self.storm = False
 
     def key(self, event):
         if self.confirming:
@@ -96,6 +115,12 @@ class Rain:
             self.typed_symbols = ""
         elif action == "reset":
             self.reset()
+        elif action in ("wave", "mirror", "storm"):
+            enabled = not getattr(self, action)
+            setattr(self, action, enabled)
+            caption += " ВКЛ" if enabled else " ВЫКЛ"
+        elif action == "arcade":
+            webbrowser.open((BASE / "arcade.html").as_uri())
         if action in ("reset", "palette"):
             for items, _, _ in self.columns:
                 for item, color in zip(items, PALETTES[self.palette]):
@@ -128,14 +153,19 @@ class Rain:
         for column, (items, head, speed) in enumerate(self.columns):
             if self.paused:
                 continue
-            head += speed * self.direction * self.tempo
+            head += speed * self.direction * self.tempo * (3 if self.storm else 1)
             if self.direction < 0 and head < -STEP:
                 head = height + len(items) * STEP
             if head > height + len(items) * STEP:
                 head = -random.randrange(max(STEP, height // 2))
                 speed = random.randint(3, 10)
+            x = column * STEP + STEP // 2
+            if self.wave:
+                x += wave_offset(self.frame, column)
+            if self.mirror:
+                x = width - x
             for index, item in enumerate(items):
-                self.canvas.coords(item, column * STEP + STEP // 2, head - index * STEP)
+                self.canvas.coords(item, x, head - index * STEP)
                 if self.frame % 5 == 0 or index == 0:
                     self.canvas.itemconfigure(item, text=random.choice(symbols))
             self.columns[column] = items, head, speed

@@ -8,5 +8,9 @@ INSERT INTO commands VALUES
   ('Tab', 'palette', 'Новая палитра'),
   ('Return', 'burst', 'Салют'),
   ('F2', 'alphabet', 'Новый алфавит'),
+  ('F3', 'wave', 'Волна'),
+  ('F4', 'mirror', 'Зеркало'),
+  ('F5', 'storm', 'Ливень'),
+  ('F8', 'arcade', 'Аркада'),
   ('BackSpace', 'erase', 'Исправление'),
   ('Home', 'reset', 'Исходный режим');
